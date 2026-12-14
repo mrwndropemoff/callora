@@ -101,6 +101,17 @@ class CalloraProcessorTest {
     }
 
     @Test
+    void userTypeNamesDoNotShadowRuntimeTypes() throws IOException {
+        compile(true, source("DataSource", """
+                @DbClient public interface DataSource {
+                    record List(@Param("P_ID") Long id) {}
+                    record JdbcTypes(@Param("P_LABEL") String label) {}
+                    @Call("LOOKUP") JdbcTypes find(List input);
+                }
+                """));
+    }
+
+    @Test
     void nullRecordFailsBeforeOpeningConnection() throws Exception {
         Path client = source("Directory", """
                 @DbClient public interface Directory {
