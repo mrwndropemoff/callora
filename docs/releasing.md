@@ -16,9 +16,9 @@ gh secret set CENTRAL_USERNAME -R mrwndropemoff/callora
 gh secret set CENTRAL_PASSWORD -R mrwndropemoff/callora
 ```
 
-## Publish the existing 0.1.0 release
+## Initial 0.1.0 publication
 
-Use a dispatch on **main**. Never push, move or recreate the original tag. Running the historical tag's own workflow would select the old GitHub-only release process.
+The [initial Central publication](https://github.com/mrwndropemoff/callora/actions/runs/49371387338) used a dispatch on **main**. The commands below document that one-time operation. For a new release, skip to [Prepare a new release](#prepare-a-new-release). Never push, move or recreate the original tag. Running the historical tag's own workflow would select the old GitHub-only release process.
 
 ```sh
 gh workflow run release.yml --ref main -f tag=v0.1.0 -f mode=rehearse

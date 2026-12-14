@@ -51,7 +51,7 @@ The last command needs Docker or Podman and runs the [SQL fixtures](examples/pla
 
 ## Installation
 
-Check the [versioned POM on Maven Central](https://repo.maven.apache.org/maven2/io/github/mrwndropemoff/callora-core/0.1.0/callora-core-0.1.0.pom) for availability. Once the version is published, use the configuration below with a standard Maven or Gradle installation. Central requires no account, token, custom Maven repository or settings. If the POM is unavailable, use [GitHub Packages](#install-from-github-packages) or build from source.
+Callora is available from [Maven Central](https://central.sonatype.com/artifact/io.github.mrwndropemoff/callora-core/0.1.0). Use the configuration below with Java 17 or later. No account, token, custom Maven repository or Maven settings are required. [GitHub Packages](#install-from-github-packages) remains available as an alternative.
 
 ### Maven
 
@@ -240,7 +240,7 @@ See [mapping and generated code](docs/mapping.md) for identifier rules and a gen
 | Database | Oracle procedures, tested with Oracle Free 23 and ojdbc17 |
 | Quarkus | JVM, default managed data source, example on 3.27.6.1 |
 | MapStruct | Joint compilation tested with 1.6.3 |
-| Distribution | [Check Central availability](#installation) or use GitHub Packages under `io.github.mrwndropemoff` |
+| Distribution | [Maven Central](#installation) and [GitHub Packages](#install-from-github-packages) under `io.github.mrwndropemoff` |
 
 Use a top-level client interface without type parameters, sealing or superinterfaces. The processor validates the Java contract. Oracle checks the actual procedure signature and grants at execution. Functions, cursors, object types, SQL arrays, quoted identifiers and named CDI data sources are outside 0.1.0. Native images are unverified.
 
