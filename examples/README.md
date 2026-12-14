@@ -1,6 +1,6 @@
 # Running the consumers
 
-Each example has its own Maven build. Run these commands from the repository root with Java 17 or 21. Use the GitHub Packages credentials described in the [installation guide](../README.md) or run `./mvnw clean install` first to test against local artifacts.
+Each example has its own Maven build. Run these commands from the repository root with Java 17 or 21. For a version already on Central, Maven can resolve it anonymously. Otherwise use the GitHub Packages credentials described in the [installation guide](../README.md) or run `./mvnw clean install` first to test against local artifacts.
 
 ```sh
 ./mvnw -f examples/plain-java/pom.xml clean verify

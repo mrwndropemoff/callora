@@ -56,6 +56,23 @@ class PortalRecovery(unittest.TestCase):
     journal = [{'id': 10, 'description': 'callora-0.1.1-abcdef123456'}]
     deployment = '12345678-0000-4000-9000-000000000000'
 
+    @patch('portal.record')
+    @patch('portal.Path.is_file', return_value=True)
+    def test_journal_before_upload_and_publish_once(self, is_file, record, api, github, fetch):
+        github.side_effect = [[], {'id': 10}]
+
+        def response(endpoint, auth, upload=False):
+            if upload:
+                self.assertEqual(2, github.call_count)
+                self.assertIn('publishingType=AUTOMATIC', endpoint)
+                return self.deployment
+            return '{"deploymentName":"callora-0.1.1-abcdef123456","deploymentState":"PUBLISHED"}'
+
+        api.side_effect = response
+        portal.publish(self.version, self.sha)
+        self.assertEqual(2, api.call_count)
+        self.assertEqual(['in_progress', 'success'], [call.args[1] for call in record.call_args_list])
+
     def test_propagating_release(self, api, github, fetch):
         fetch.return_value = b'pom'
         portal.publish(self.version, self.sha)

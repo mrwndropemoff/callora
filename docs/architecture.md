@@ -15,11 +15,6 @@ The processor registers through `META-INF/services/javax.annotation.processing.P
 
 `./mvnw clean verify` runs core and compiler tests and packages all three libraries with source and Javadoc JARs. Use `./mvnw clean install` before testing the [independent consumers](../examples/). CI builds on Java 17 and 21 and runs a disposable Oracle Free database on Java 17. The Quarkus tests use H2 for pool and transaction checks.
 
-## Release checklist
+## Release automation
 
-1. Align the parent and child POM versions, SCM tag, consumer versions, README, changelog and `docs/releases/vX.Y.Z.md`.
-2. Review all changes and wait for CI on the intended main commit. Only trusted maintainers should push version tags.
-3. Push an annotated `vX.Y.Z` tag. The release workflow checks the version, tests the build and deploys the parent and attached artifacts to GitHub Packages using a job-scoped token.
-4. A separate job with package read access builds both consumers from an empty Maven repository and checks source and Javadoc archives. The final job creates the GitHub Release from the versioned notes. If verification fails after deployment, rerun only failed jobs and inspect the registry before attempting a second deployment.
-
-Maven Central is a future destination. The POM includes project, developer, Apache license and SCM metadata. Namespace verification, signing keys and Central publishing credentials remain separate release work. No Central deployment is configured.
+The opt-in `central` profile stages a bundle using the Sonatype plugin. The workflow signs files separately and uses the Portal API to preserve deployment state across retries. The existing 0.1.0 release uses its original GitHub Packages bytes. See the [release guide](releasing.md) for setup, verification and recovery.
