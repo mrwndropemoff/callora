@@ -1,0 +1,90 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          server-id: github
+      - name: Match tag, parent, examples and release notes
+        run: |
+          version=$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout -N)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$version"
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+          for app in plain-java quarkus; do
+            grep -Fq "<callora.version>$version</callora.version>" examples/$app/pom.xml
+          done
+      - name: Test and deploy the parent, binaries, sources and Javadocs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./mvnw -B -ntp clean deploy
+
+  verify-packages:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          server-id: github
+      - name: Resolve published artifacts into an empty repository
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cache=$(mktemp -d)
+          version=${GITHUB_REF_NAME#v}
+          for app in plain-java quarkus; do
+            ./mvnw -B -ntp -Dmaven.repo.local="$cache" -f examples/$app/pom.xml clean verify
+          done
+          for module in core processor quarkus; do
+            for classifier in sources javadoc; do
+              ./mvnw -B -ntp -Dmaven.repo.local="$cache" -f examples/plain-java/pom.xml \
+                org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
+                -Dartifact="io.github.mrwndropemoff:callora-$module:$version:jar:$classifier" -Dtransitive=false
+            done
+            files="$cache/io/github/mrwndropemoff/callora-$module/$version"
+            for suffix in '' -sources -javadoc; do
+              jar tf "$files/callora-$module-$version$suffix.jar" > /dev/null
+            done
+          done
+          test -s "$cache/io/github/mrwndropemoff/callora-parent/$version/callora-parent-$version.pom"
+
+  release:
+    needs: verify-packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Callora ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
