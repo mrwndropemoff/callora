@@ -2,93 +2,220 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing annotated version tag
+        type: string
+        required: true
+      mode:
+        description: Rehearse without publishing or publish and resume
+        type: choice
+        options: [rehearse, publish]
+        default: rehearse
+      deployment_id:
+        description: Portal ID only if the upload response was lost
+        type: string
+      retry_failed:
+        description: Allow a new upload after confirmed Portal rejection
+        type: boolean
+        default: false
 
 permissions: {}
+concurrency:
+  group: callora-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
-  # Avoid shared runner download limits. The wrapper checks the pinned SHA-256.
+  TAG: ${{ inputs.tag || github.ref_name }}
   MVNW_REPOURL: https://maven-central.storage-download.googleapis.com/maven2
+  PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
-  publish:
+  build:
+    if: >-
+      github.repository == 'mrwndropemoff/callora' && github.actor == 'mrwndropemoff' &&
+      (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
-      packages: write
+      packages: read
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+      sha: ${{ steps.gate.outputs.sha }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - id: gate
+        name: Validate annotated tag, main ancestry, versions, notes and exact CI commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py --gate "$TAG"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
-          server-id: github
-      - name: Match tag, parent, examples and release notes
+      - name: Clean build and prepare the Portal bundle
+        working-directory: source
         run: |
-          version=$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout -N)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$GITHUB_REF_NAME" = "v$version"
-          test -s "docs/releases/$GITHUB_REF_NAME.md"
-          for app in plain-java quarkus; do
-            grep -Fq "<callora.version>$version</callora.version>" examples/$app/pom.xml
-          done
-      - name: Test and deploy the parent, binaries, sources and Javadocs
+          if [[ "$TAG" == v0.1.0 ]]; then
+            ./mvnw -B -ntp clean verify
+          else
+            ./mvnw -B -ntp -Pcentral clean verify org.sonatype.central:central-publishing-maven-plugin:0.12.0:publish
+          fi
+      - name: Collect all modules and preserve the original 0.1.0 files
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./mvnw -B -ntp clean deploy
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifacts.py collect "${TAG#v}" staged source
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: staged
+          path: staged/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
-  verify-packages:
-    needs: publish
+  central:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: staged
+          path: staged
+      - name: Sign and check all 13 files in an isolated keyring
+        env:
+          CALLORA_SIGNING_KEY: ${{ secrets.CALLORA_SIGNING_KEY }}
+          CALLORA_SIGNING_PASSPHRASE: ${{ secrets.CALLORA_SIGNING_PASSPHRASE }}
+        run: python3 scripts/artifacts.py sign "${TAG#v}" staged signed.zip
+      - name: Publish automatically or resume the recorded Central deployment
+        if: inputs.mode != 'rehearse'
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.build.outputs.sha }}
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          RETRY_FAILED: ${{ inputs.retry_failed }}
+        run: python3 scripts/portal.py "${TAG#v}" "$RELEASE_SHA"
+
+  verify:
+    needs: [build, central]
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [17, 21]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: inputs.mode == 'rehearse'
+        with:
+          name: staged
+          path: verified
+      - name: Run rehearsal consumers against staged files
+        if: inputs.mode == 'rehearse'
+        run: python3 scripts/verify-consumers.py "${TAG#v}" source verified --rehearse
+      - name: Verify Central signatures, checksums and fresh anonymous Maven consumers
+        if: inputs.mode != 'rehearse'
+        run: |
+          python3 scripts/artifacts.py download "${TAG#v}" verified
+          python3 scripts/verify-consumers.py "${TAG#v}" source verified
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: inputs.mode != 'rehearse' && matrix.java == 17
+        with:
+          name: verified
+          path: verified/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  packages:
+    needs: verify
+    if: inputs.mode != 'rehearse'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      packages: read
+      packages: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: verified
+          path: verified
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
           server-id: github
-      - name: Resolve published artifacts into an empty repository
+      - name: Mirror missing GitHub Packages and compare every file
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cache=$(mktemp -d)
-          version=${GITHUB_REF_NAME#v}
-          for app in plain-java quarkus; do
-            ./mvnw -B -ntp -Dmaven.repo.local="$cache" -f examples/$app/pom.xml clean verify
-          done
-          for module in core processor quarkus; do
-            for classifier in sources javadoc; do
-              ./mvnw -B -ntp -Dmaven.repo.local="$cache" -f examples/plain-java/pom.xml \
-                org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
-                -Dartifact="io.github.mrwndropemoff:callora-$module:$version:jar:$classifier" -Dtransitive=false
-            done
-            files="$cache/io/github/mrwndropemoff/callora-$module/$version"
-            for suffix in '' -sources -javadoc; do
-              jar tf "$files/callora-$module-$version$suffix.jar" > /dev/null
-            done
-          done
-          test -s "$cache/io/github/mrwndropemoff/callora-parent/$version/callora-parent-$version.pom"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifacts.py github "${TAG#v}" verified
 
   release:
-    needs: verify-packages
+    needs: [build, packages]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
-      - name: Create GitHub Release
+      - name: Preserve existing releases and create missing releases
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Callora ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+          if gh release view "$TAG" --json url; then
+            echo "Keeping the existing release."
+          else
+            test "$TAG" != v0.1.0
+            gh release create "$TAG" --verify-tag --title "Callora ${TAG#v}" \
+              --notes-file "docs/releases/$TAG.md"
+          fi
+
+  report:
+    needs: [build, central, verify, packages, release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report release status
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          MODE: ${{ inputs.mode || 'publish' }}
+        run: |
+          echo "## Callora $MODE" >> "$GITHUB_STEP_SUMMARY"
+          jq -r 'to_entries[] | "- \(.key) — \(.value.result)"' <<< "$RESULTS" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.build.result == "success" and .central.result == "success" and .verify.result == "success"' <<< "$RESULTS"
+          if [[ "$MODE" != rehearse ]]; then
+            jq -e '.packages.result == "success" and .release.result == "success"' <<< "$RESULTS"
+          fi

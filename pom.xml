@@ -32,12 +32,6 @@
         <url>https://github.com/mrwndropemoff/callora</url>
         <tag>v0.1.0</tag>
     </scm>
-    <distributionManagement>
-        <repository>
-            <id>github</id>
-            <url>https://maven.pkg.github.com/mrwndropemoff/callora</url>
-        </repository>
-    </distributionManagement>
     <modules>
         <module>callora-core</module>
         <module>callora-processor</module>
@@ -111,4 +105,24 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- Stage only. The release workflow signs and submits this bundle separately. -->
+        <profile>
+            <id>central</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <skipUpload>true</skipUpload>
+                            <checksums>all</checksums>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

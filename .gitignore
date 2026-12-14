@@ -11,3 +11,4 @@ target/
 .DS_Store
 .env
 .attach_pid*
+__pycache__/
